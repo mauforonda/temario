@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Cobertura en X</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;900&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script>
+      (() => {
+        const mq = window.matchMedia("(prefers-color-scheme: dark)");
+        const apply = (dark) => {
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+        };
+        apply(mq.matches);
+        mq.addEventListener("change", (e) => apply(e.matches));
+      })();
+    </script>
+    <script type="importmap">
+      {
+        "imports": {
+          "@observablehq/plot": "https://esm.sh/@observablehq/plot@0.6.17"
+        }
+      }
+    </script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main class="page-shell">
+      <article class="card">
+        <header class="card-header">
+          <div class="header-titulo-fijo">Cobertura en X</div>
+        </header>
+
+        <div class="body">
+          <div class="content indicator-body">
+            <section class="indicator-block cobertura-actual">
+              <div class="block-header">
+                <div class="block-title">De qué se habla más</div>
+                <div id="block-subtitle" class="block-subtitle">
+                  Variación en publicaciones respecto al periodo anterior
+                </div>
+              </div>
+
+              <div class="chart-control">
+                <div class="chart-control-main">
+                  <div class="topic-readout">
+                    <div id="metric-readout" class="metric-readout">
+                      <div id="latest-value" class="latest-value precio-principal">
+                        <span id="value-main" class="value-main precio-valor">—</span>
+                        <span class="precio-unidad">publicaciones</span>
+                      </div>
+                      <div id="topic-context" class="topic-context"></div>
+                    </div>
+
+                    <div
+                      id="period-strip"
+                      class="button-strip"
+                      role="group"
+                      aria-label="Seleccionar periodo de comparación"
+                    ></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chart-frame">
+                <div
+                  id="chart-marco"
+                  class="marco-del-chart"
+                  role="img"
+                  aria-label="Variación de publicaciones por tema"
+                >
+                  <div class="mini-chart-sticky">
+                    <div id="mini-chart-panel" class="mini-chart-division">
+                      <div id="mini-chart-readout" class="mini-chart-readout">
+                        <span id="mini-chart-date" class="active-readout-secondary"></span>
+                        <span id="mini-chart-value" class="active-readout-secondary"></span>
+                      </div>
+                      <div id="mini-chart-wrap" class="mini-chart-wrap">
+                        <div id="mini-chart-base" class="mini-chart-base"></div>
+                        <div id="mini-hover-rule" class="chart-hover-rule"></div>
+                        <div id="mini-hover-point" class="chart-hover-point"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div id="chart-base" class="chart-base">
+                    <div class="indicator-state">Cargando datos…</div>
+                  </div>
+                  <div id="topic-post-dots" class="topic-post-dots" aria-label="Últimas publicaciones del tema"></div>
+                </div>
+                <div id="chart-footnote" class="chart-footnote"></div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </article>
+    </main>
+
+    <div id="post-tooltip" class="kumo-tooltip" role="tooltip" hidden>
+      <div class="kumo-tooltip-header">
+        <div id="post-tooltip-meta" class="kumo-tooltip-meta"></div>
+        <a
+          id="post-tooltip-link"
+          class="kumo-tooltip-link"
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Abrir publicación en X"
+          title="Abrir en X"
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"></path>
+          </svg>
+        </a>
+      </div>
+      <div id="post-tooltip-text" class="kumo-tooltip-text"></div>
+      <svg
+        id="post-tooltip-arrow"
+        class="kumo-tooltip-arrow"
+        width="14"
+        height="7"
+        viewBox="0 0 14 7"
+        aria-hidden="true"
+      >
+        <path class="kumo-arrow-fill" d="M0 0L7 7L14 0Z"></path>
+        <path class="kumo-arrow-stroke" d="M0 0L7 7L14 0" fill="none"></path>
+      </svg>
+    </div>
+  </body>
+</html>

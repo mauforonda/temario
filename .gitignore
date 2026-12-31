@@ -1,0 +1,7 @@
+data/
+vista/data/
+readme.md
+.env
+*.parquet
+*.parquet.tmp
+__pycache__/

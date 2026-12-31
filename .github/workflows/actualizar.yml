@@ -1,0 +1,129 @@
+name: Actualizar
+
+on:
+  schedule:
+    # 08:00 y 20:00 hora Bolivia (UTC-4)
+    - cron: "0 12,0 * * *"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Forzar re-descarga completa de temas con cambios"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  actualizar-y-publicar:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements.txt"
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Descargar estado previo desde Pages
+        env:
+          PAGES_DATA_URL: https://mauforonda.github.io/temario/data
+          BOOTSTRAP_URL: https://github.com/mauforonda/temario/releases/download/bootstrap
+        run: |
+          mkdir -p data
+          for f in temas.parquet posts.parquet post_tema.parquet; do
+            if curl -fsSL "$PAGES_DATA_URL/$f" -o "data/$f"; then
+              echo "Descargado $f desde Pages"
+            elif curl -fsSL "$BOOTSTRAP_URL/$f" -o "data/$f"; then
+              echo "Descargado $f desde release bootstrap"
+            else
+              rm -f "data/$f"
+              echo "Sin copia previa de $f"
+            fi
+          done
+
+      - name: Registrar conteos previos
+        id: previo
+        run: |
+          python - <<'PY'
+          import os, duckdb
+          from pathlib import Path
+          prev_temas = 0
+          prev_posts = 0
+          if Path("data/temas.parquet").exists():
+              prev_temas = duckdb.sql("SELECT COUNT(*) FROM read_parquet('data/temas.parquet')").fetchone()[0]
+          if Path("data/posts.parquet").exists():
+              prev_posts = duckdb.sql("SELECT COUNT(*) FROM read_parquet('data/posts.parquet')").fetchone()[0]
+          print(f"Previo: temas={prev_temas}, posts={prev_posts}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"temas={prev_temas}\n")
+              fh.write(f"posts={prev_posts}\n")
+          PY
+
+      - name: Actualizar tablas
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+        run: |
+          if [ "${{ inputs.full }}" = "true" ]; then
+            python actualizar.py --full
+          else
+            python actualizar.py
+          fi
+
+      - name: Validar integridad de tablas
+        env:
+          PREV_TEMAS: ${{ steps.previo.outputs.temas }}
+          PREV_POSTS: ${{ steps.previo.outputs.posts }}
+        run: |
+          python - <<'PY'
+          import os, duckdb
+          prev_t = int(os.environ["PREV_TEMAS"])
+          prev_p = int(os.environ["PREV_POSTS"])
+          n_t = duckdb.sql("SELECT COUNT(*) FROM read_parquet('data/temas.parquet')").fetchone()[0]
+          n_p = duckdb.sql("SELECT COUNT(*) FROM read_parquet('data/posts.parquet')").fetchone()[0]
+          n_l = duckdb.sql("SELECT COUNT(*) FROM read_parquet('data/post_tema.parquet')").fetchone()[0]
+          print(f"Actual: temas={n_t}, posts={n_p}, post_tema={n_l}")
+          assert n_t >= prev_t and n_t > 0, f"temas retrocedió: {n_t} < {prev_t}"
+          assert n_p >= prev_p and n_p > 0, f"posts retrocedió: {n_p} < {prev_p}"
+          assert n_l > 0, "post_tema vacío"
+          PY
+
+      - name: Construir asset de vista
+        run: python vista/preparar.py
+
+      - name: Empaquetar sitio estático
+        run: |
+          rm -rf _site
+          mkdir -p _site/data
+          cp vista/index.html vista/style.css vista/app.js vista/robots.txt _site/
+          cp vista/data/cobertura.json _site/data/
+          cp data/temas.parquet data/posts.parquet data/post_tema.parquet _site/data/
+          ls -lh _site _site/data
+
+      - name: Configurar Pages
+        uses: actions/configure-pages@v5
+
+      - name: Subir artefacto de Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Desplegar en GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
