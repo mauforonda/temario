@@ -64,12 +64,13 @@ jobs:
           python - <<'PY'
           import os, duckdb
           from pathlib import Path
+          con = duckdb.connect()
           prev_temas = 0
           prev_posts = 0
           if Path("data/temas.parquet").exists():
-              prev_temas = duckdb.sql("SELECT COUNT(*) FROM read_parquet('data/temas.parquet')").fetchone()[0]
+              prev_temas = con.execute("SELECT COUNT(*) FROM read_parquet('data/temas.parquet')").fetchone()[0]
           if Path("data/posts.parquet").exists():
-              prev_posts = duckdb.sql("SELECT COUNT(*) FROM read_parquet('data/posts.parquet')").fetchone()[0]
+              prev_posts = con.execute("SELECT COUNT(*) FROM read_parquet('data/posts.parquet')").fetchone()[0]
           print(f"Previo: temas={prev_temas}, posts={prev_posts}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
               fh.write(f"temas={prev_temas}\n")
@@ -93,11 +94,12 @@ jobs:
         run: |
           python - <<'PY'
           import os, duckdb
+          con = duckdb.connect()
           prev_t = int(os.environ["PREV_TEMAS"])
           prev_p = int(os.environ["PREV_POSTS"])
-          n_t = duckdb.sql("SELECT COUNT(*) FROM read_parquet('data/temas.parquet')").fetchone()[0]
-          n_p = duckdb.sql("SELECT COUNT(*) FROM read_parquet('data/posts.parquet')").fetchone()[0]
-          n_l = duckdb.sql("SELECT COUNT(*) FROM read_parquet('data/post_tema.parquet')").fetchone()[0]
+          n_t = con.execute("SELECT COUNT(*) FROM read_parquet('data/temas.parquet')").fetchone()[0]
+          n_p = con.execute("SELECT COUNT(*) FROM read_parquet('data/posts.parquet')").fetchone()[0]
+          n_l = con.execute("SELECT COUNT(*) FROM read_parquet('data/post_tema.parquet')").fetchone()[0]
           print(f"Actual: temas={n_t}, posts={n_p}, post_tema={n_l}")
           assert n_t >= prev_t and n_t > 0, f"temas retrocedió: {n_t} < {prev_t}"
           assert n_p >= prev_p and n_p > 0, f"posts retrocedió: {n_p} < {prev_p}"
