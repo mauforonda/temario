@@ -1,9 +1,7 @@
 name: Actualizar
 
 on:
-  schedule:
-    # 08:00 y 20:00 hora Bolivia (UTC-4)
-    - cron: "0 12,0 * * *"
+  # Disparado externamente (p. ej. cron-job.org) o de forma manual
   workflow_dispatch:
     inputs:
       full:
@@ -47,8 +45,9 @@ jobs:
           BOOTSTRAP_URL: https://github.com/mauforonda/temario/releases/download/bootstrap
         run: |
           mkdir -p data
+          CACHE_BUST=$(date +%s)
           for f in temas.parquet posts.parquet post_tema.parquet; do
-            if curl -fsSL "$PAGES_DATA_URL/$f" -o "data/$f"; then
+            if curl -fsSL -H "Cache-Control: no-cache" "$PAGES_DATA_URL/$f?ts=$CACHE_BUST" -o "data/$f"; then
               echo "Descargado $f desde Pages"
             elif curl -fsSL "$BOOTSTRAP_URL/$f" -o "data/$f"; then
               echo "Descargado $f desde release bootstrap"

@@ -35,6 +35,7 @@ BASE_URL = ""
 PAGE_LIMIT = 100
 TIMEOUT = 45
 MAX_RETRIES = 4
+TWITTER_EPOCH_MS = 1288834974657
 
 DIR_FUENTE = Path(__file__).resolve().parent
 DIR_DATOS = DIR_FUENTE / "data"
@@ -45,6 +46,38 @@ RUTA_POST_TEMA = DIR_DATOS / "post_tema.parquet"
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def snowflake_to_utc(post_id: str) -> pd.Timestamp | None:
+    """Extrae el timestamp UTC real desde un Snowflake ID de Twitter/X."""
+    if not post_id.isdigit():
+        return None
+    val = int(post_id)
+    if val < (1 << 41):
+        return None
+    ms = (val >> 22) + TWITTER_EPOCH_MS
+    return pd.Timestamp(ms, unit="ms", tz="UTC")
+
+
+def normalize_created_utc(post_id: str, created: pd.Timestamp) -> pd.Timestamp:
+    """Corrige `created` si la API devolvió hora local sin offset (etiquetada como UTC).
+
+    Compara contra el timestamp UTC exacto del Snowflake ID (`post_id`). Si la
+    diferencia coincide (±60 s) con un desplazamiento entero de horas (1..14 h,
+    p. ej. +4 h cuando la API entrega hora de Bolivia sin zona horaria), aplica
+    ese desplazamiento exacto para almacenar UTC real. Es idempotente y se adapta
+    automáticamente si la API vuelve a devolver UTC en el futuro.
+    """
+    if pd.isna(created):
+        return created
+    sf_utc = snowflake_to_utc(post_id)
+    if sf_utc is None:
+        return created
+    diff_sec = (sf_utc - created).total_seconds()
+    offset_hours = round(diff_sec / 3600.0)
+    if 1 <= abs(offset_hours) <= 14 and abs(diff_sec - offset_hours * 3600.0) <= 60.0:
+        return created + pd.Timedelta(hours=offset_hours)
+    return created
 
 
 def request_with_retry(
@@ -131,6 +164,34 @@ def fetch_topic_posts(
     return topic_id, posts
 
 
+def fetch_topic_posts_with_fallback(
+    topic_id: int,
+    *,
+    start_date: str | None,
+    expected_total: int,
+    existing_post_ids: set[str],
+) -> tuple[int, list[dict], bool]:
+    """Descarga un tema y, si con `startDate` siguen faltando posts, reintenta completo."""
+    _, items = fetch_topic_posts(topic_id, start_date=start_date)
+    used_fallback = False
+    if start_date is not None:
+        fetched_ids = {
+            str(item.get("tweetid") or "").strip()
+            for item in items
+            if str(item.get("tweetid") or "").strip()
+        }
+        known_total = len(existing_post_ids | fetched_ids)
+        if known_total < expected_total:
+            print(
+                f"[FALLBACK] topic_id={topic_id}: startDate={start_date} dejó "
+                f"{known_total}/{expected_total} posts; re-descargando completo.",
+                flush=True,
+            )
+            _, items = fetch_topic_posts(topic_id, start_date=None)
+            used_fallback = True
+    return topic_id, items, used_fallback
+
+
 def normalize_posts(
     topic_batches: list[tuple[int, list[dict]]],
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -165,8 +226,15 @@ def normalize_posts(
 
     if post_rows:
         posts_df = pd.DataFrame(post_rows.values())
-        posts_df["created"] = pd.to_datetime(
+        parsed_created = pd.to_datetime(
             posts_df["created"], errors="coerce", utc=True
+        )
+        posts_df["created"] = pd.to_datetime(
+            [
+                normalize_created_utc(pid, ts)
+                for pid, ts in zip(posts_df["post_id"], parsed_created)
+            ],
+            utc=True,
         )
     else:
         posts_df = pd.DataFrame(
@@ -306,6 +374,74 @@ def merge_and_save(
     return n_temas, n_posts, n_links
 
 
+def repair_existing_posts_timezone() -> int:
+    """Repara en `posts.parquet` timestamps locales etiquetados como UTC usando Snowflake IDs.
+
+    Operación idempotente: solo reescribe el archivo si detecta filas con un desfase
+    exacto de horas enteras (1..14 h, ±60 s) respecto al Snowflake ID.
+    """
+    if not RUTA_POSTS.exists():
+        return 0
+    con = duckdb.connect()
+    try:
+        posts_sql = f"read_parquet('{RUTA_POSTS.as_posix()}')"
+        calc_cte = f"""
+            WITH calc AS (
+                SELECT
+                    *,
+                    CASE
+                        WHEN created IS NOT NULL
+                         AND regexp_matches(post_id, '^[0-9]{{15,20}}$')
+                        THEN (((TRY_CAST(post_id AS BIGINT) >> 22) + {TWITTER_EPOCH_MS}) / 1000.0)
+                             - EPOCH(created)
+                        ELSE NULL
+                    END AS _diff_sec
+                FROM {posts_sql}
+            ),
+            flagged AS (
+                SELECT
+                    *,
+                    CASE
+                        WHEN _diff_sec IS NOT NULL
+                         AND ABS(ROUND(_diff_sec / 3600.0)) BETWEEN 1 AND 14
+                         AND ABS(_diff_sec - ROUND(_diff_sec / 3600.0) * 3600.0) <= 60.0
+                        THEN CAST(ROUND(_diff_sec / 3600.0) AS INTEGER)
+                        ELSE 0
+                    END AS _offset_h
+                FROM calc
+            )
+        """
+        n_fix = con.execute(
+            f"{calc_cte} SELECT COUNT(*) FROM flagged WHERE _offset_h != 0"
+        ).fetchone()[0]
+        if n_fix == 0:
+            return 0
+
+        repair_query = f"""
+            {calc_cte}
+            SELECT
+                post_id,
+                tweet_user,
+                CASE
+                    WHEN _offset_h != 0 THEN created + (_offset_h * INTERVAL 1 HOUR)
+                    ELSE created
+                END AS created,
+                text,
+                categoria,
+                sentimiento,
+                persona,
+                organizacion,
+                locacion,
+                entities_json
+            FROM flagged
+            ORDER BY created DESC NULLS LAST, post_id
+        """
+        atomic_write_parquet(con, repair_query, RUTA_POSTS)
+        return int(n_fix)
+    finally:
+        con.close()
+
+
 def load_existing_sync_state() -> dict[int, tuple[int, pd.Timestamp | None, datetime]]:
     if not RUTA_TEMAS.exists():
         return {}
@@ -323,6 +459,19 @@ def load_existing_sync_state() -> dict[int, tuple[int, pd.Timestamp | None, date
     return state
 
 
+def load_existing_topic_posts() -> dict[int, set[str]]:
+    """Carga los `post_id` ya almacenados por `topic_id` desde `post_tema.parquet`."""
+    if not RUTA_POST_TEMA.exists():
+        return {}
+    rows = duckdb.sql(
+        f"SELECT topic_id, post_id FROM read_parquet('{RUTA_POST_TEMA.as_posix()}')"
+    ).fetchall()
+    by_topic: dict[int, set[str]] = {}
+    for tid, pid in rows:
+        by_topic.setdefault(int(tid), set()).add(str(pid))
+    return by_topic
+
+
 def select_topics_to_sync(
     catalog_df: pd.DataFrame,
     synced_state: dict[int, tuple[int, pd.Timestamp | None, datetime]],
@@ -330,6 +479,7 @@ def select_topics_to_sync(
     full: bool,
     only_topic_ids: set[int] | None,
     limit_topics: int | None,
+    existing_link_counts: dict[int, int] | None = None,
 ) -> list[tuple[int, int, pd.Timestamp | None, str | None]]:
     """Devuelve lista de (topic_id, api_total_posts, api_last_seen, start_date_filter)."""
     tasks: list[tuple[int, int, pd.Timestamp | None, str | None]] = []
@@ -347,15 +497,25 @@ def select_topics_to_sync(
             continue
 
         prev_total, prev_last, _ = prev
-        has_new = (api_total > prev_total) or (
-            api_last is not None and (prev_last is None or api_last > prev_last)
+        actual_links = (
+            existing_link_counts.get(tid, 0)
+            if existing_link_counts is not None
+            else prev_total
+        )
+        missing_all_links = (
+            existing_link_counts is not None and api_total > 0 and actual_links == 0
+        )
+        has_new = (
+            (api_total > prev_total)
+            or (api_last is not None and (prev_last is None or api_last > prev_last))
+            or missing_all_links
         )
         if not full and not has_new:
             continue
 
         start_date: str | None = None
-        if not full and prev_last is not None:
-            # Margen de 1 día para no perder posts por zonas horarias o reclasificación tardía
+        if not full and not missing_all_links and prev_last is not None:
+            # Margen de 1 día para descarga incremental; si faltan posts se hace fallback completo
             start_date = (prev_last - timedelta(days=1)).strftime("%Y-%m-%d")
         tasks.append((tid, api_total, api_last, start_date))
 
@@ -410,9 +570,18 @@ def main() -> int:
         else None
     )
 
+    repaired = repair_existing_posts_timezone()
+    if repaired:
+        print(
+            f"Normalizados a UTC real {repaired:,} timestamps en {RUTA_POSTS.name}.",
+            flush=True,
+        )
+
     print("Consultando catálogo GET /get_list_topic...", flush=True)
     catalog_df = fetch_catalog()
     synced_state = load_existing_sync_state()
+    existing_topic_posts = load_existing_topic_posts()
+    existing_link_counts = {tid: len(pids) for tid, pids in existing_topic_posts.items()}
 
     tasks = select_topics_to_sync(
         catalog_df,
@@ -420,6 +589,7 @@ def main() -> int:
         full=args.full,
         only_topic_ids=only_ids,
         limit_topics=args.limit_topics,
+        existing_link_counts=existing_link_counts if RUTA_POST_TEMA.exists() else None,
     )
     print(
         f"Catálogo: {len(catalog_df):,} temas | Pendientes/actualizados: {len(tasks):,}",
@@ -435,12 +605,19 @@ def main() -> int:
 
     pending_batches: list[tuple[int, list[dict]]] = []
     errors: list[tuple[int, str]] = []
+    fallbacks = 0
     done = 0
     t0 = time.time()
 
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futures = {
-            pool.submit(fetch_topic_posts, tid, start_date=sdate): (
+            pool.submit(
+                fetch_topic_posts_with_fallback,
+                tid,
+                start_date=sdate,
+                expected_total=api_total,
+                existing_post_ids=existing_topic_posts.get(tid, set()),
+            ): (
                 tid,
                 api_total,
                 api_last,
@@ -451,7 +628,9 @@ def main() -> int:
             tid, api_total, api_last = futures[fut]
             done += 1
             try:
-                _, items = fut.result()
+                _, items, used_fallback = fut.result()
+                if used_fallback:
+                    fallbacks += 1
                 pending_batches.append((tid, items))
                 synced_state[tid] = (api_total, api_last, utc_now())
             except Exception as exc:
@@ -467,7 +646,8 @@ def main() -> int:
                 elapsed = time.time() - t0
                 print(
                     f"[{done}/{len(tasks)}] ({elapsed:.1f}s) -> "
-                    f"temas={n_t:,}, posts={n_p:,}, post_tema={n_l:,}, errores={len(errors)}",
+                    f"temas={n_t:,}, posts={n_p:,}, post_tema={n_l:,}, "
+                    f"fallbacks={fallbacks}, errores={len(errors)}",
                     flush=True,
                 )
 
