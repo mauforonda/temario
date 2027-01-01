@@ -15,8 +15,8 @@
   --bg-card: #f6f5f1;
   --text: #151515;
   --text-muted: #636363;
-  --chart-worse: #7e5c7c;
-  --chart-better: #b2821b;
+  --chart-worse: #2c7bb6;
+  --chart-better: #d73027;
   --border: #bcbcbc;
   --shadow-strength: 0.08;
   --chart-secondary: color-mix(in srgb, var(--text-muted) 78%, white);
@@ -33,8 +33,8 @@
   --bg-card: #1d1d1a;
   --text: #ece9df;
   --text-muted: #aca79b;
-  --chart-worse: #b66baf;
-  --chart-better: #c6993a;
+  --chart-worse: #74add1;
+  --chart-better: #f46d43;
   --border: #4b473f;
   --shadow-strength: 0.28;
   --chart-secondary: color-mix(in srgb, var(--text-muted) 72%, white);
@@ -66,38 +66,33 @@ body {
 
 .page-shell {
   margin: 0 auto;
-  max-width: 724px;
-  padding: 20px 12px 36px;
+  max-width: 860px;
+  min-height: 100dvh;
+  padding: 0;
+  display: flex;
 }
 
 .card {
   background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-top: 0;
+  border-bottom: 0;
+  border-radius: 0;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  min-height: 100dvh;
   overflow: clip;
-  padding: 12px;
+  padding: 20px 20px 28px;
 }
 
-.card-header {
-  color: var(--text-muted);
-  flex-shrink: 0;
-  font-family: var(--font-ui);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  margin-bottom: 10px;
-  text-transform: uppercase;
-}
-
-.header-titulo-fijo {
-  color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 16px;
-  font-weight: 900;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+@media (max-width: 860px) {
+  .card {
+    border-left: 0;
+    border-right: 0;
+    padding: 14px 12px 24px;
+  }
 }
 
 .indicator-body {
@@ -177,7 +172,9 @@ body {
 
 .topic-context {
   color: var(--text);
-  font-size: 13px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   line-height: 1.3;
   min-width: 0;
   overflow: hidden;

@@ -438,7 +438,7 @@ function renderBarChart(activo) {
   const activos = activo ? [activo] : [];
   const labelLineWidth = Math.max(
     11,
-    Math.min(22, Math.floor((state.anchoChart * 0.45) / 10.5)),
+    Math.min(30, Math.floor((state.anchoChart * 0.44) / 10.5)),
   );
 
   const plot = Plot.plot({
@@ -865,10 +865,13 @@ function getTopicMasCercano(clientY) {
   const paso =
     altoInterior /
     Math.max(1, state.ranking.length - PADDING_INTERNO + PADDING_EXTERNO * 2);
+  // Cada fila visual abarca texto (dy=-13, ~11px alto) + barra (centro 0, ~7px alto),
+  // así que su centro visual queda ~7.5px por encima del centro de la barra.
   const primerCentro =
     MARGEN_BARRAS.top +
     paso * PADDING_EXTERNO +
-    (paso * (1 - PADDING_INTERNO)) / 2;
+    (paso * (1 - PADDING_INTERNO)) / 2 -
+    7.5;
   const idx = Math.round((yLocal - primerCentro) / paso);
   const clamped = Math.max(0, Math.min(state.ranking.length - 1, idx));
   return state.ranking[clamped] ?? null;
